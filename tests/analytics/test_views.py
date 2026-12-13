@@ -1,14 +1,15 @@
 """Tests for the analytics pages and data endpoint."""
 
 import json
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest import mock
 
 import pytest
 from django.db import DatabaseError
 from django.db.models import QuerySet
 from django.urls import reverse
-from django.utils.timezone import now
+from django.utils import timezone as django_timezone
+from django.utils.timezone import localdate
 
 from analytics.models import DayStatistic
 
@@ -22,7 +23,7 @@ DATA_URL = reverse("analytics:data")
 def statistics(tenant):
     """Two keys with hits recorded for today and one of them a week ago too."""
     week_ago = DayStatistic.objects.create(tenant=tenant, key="rock", hits=2)
-    DayStatistic.objects.filter(pk=week_ago.pk).update(date=now().date() - timedelta(days=7))  # date is auto_now_add
+    DayStatistic.objects.filter(pk=week_ago.pk).update(date=localdate() - timedelta(days=7))
     DayStatistic.objects.create(tenant=tenant, key="rock", hits=5)
     DayStatistic.objects.create(tenant=tenant, key="folk", hits=3)
 
@@ -52,7 +53,7 @@ def test_data_covers_every_day_of_the_range(staff_client, statistics):
     data = hits(staff_client, days=30)
 
     assert len(data["dates"]) == len(data["hits"]) == 30
-    assert data["dates"][-1] == now().date().isoformat()
+    assert data["dates"][-1] == localdate().isoformat()
     assert data["hits"][-1] == 8
     assert data["hits"][-8] == 2
     assert sum(data["hits"]) == 10
@@ -101,6 +102,20 @@ def test_songs_request_counts_a_hit(anon_client, tenant):
     anon_client.get(SONGS_URL)
 
     assert DayStatistic.objects.get(tenant=tenant, key="all").hits == 2
+
+
+def test_hits_are_counted_on_the_date_of_the_current_timezone(anon_client, staff_client, tenant):
+    """Hits at 03:46 UTC, still the evening before in Chicago, all go to the Chicago date and show up on it."""
+    late_night = datetime(2026, 12, 13, 3, 46, tzinfo=UTC)
+
+    with django_timezone.override("America/Chicago"), mock.patch("django.utils.timezone.now", return_value=late_night):
+        anon_client.get(SONGS_URL)
+        anon_client.get(SONGS_URL)
+        data = hits(staff_client)
+
+    assert list(DayStatistic.objects.values_list("date", "hits")) == [(date(2026, 12, 12), 2)]
+    assert data["dates"][-1] == "2026-12-12"
+    assert data["hits"][-1] == 2
 
 
 def test_revalidation_counts_a_hit(anon_client, tenant):
