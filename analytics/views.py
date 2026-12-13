@@ -9,7 +9,7 @@ from django.http import HttpRequest, HttpResponseBadRequest, JsonResponse
 
 # Create your views here.
 from django.urls import reverse
-from django.utils.timezone import now
+from django.utils.timezone import localdate
 from django.views import View
 from django.views.generic import TemplateView
 
@@ -23,7 +23,7 @@ ALL_SONGS_KEY = "all"
 
 def add_hit(request, key):
     """Adds one hit to today's counter of the key, creating the counter on the first hit of the day."""
-    today = DayStatistic.objects.filter(tenant=request.tenant, key=key, date=now().date())
+    today = DayStatistic.objects.filter(tenant=request.tenant, key=key, date=localdate())
     if today.update(hits=F("hits") + 1):
         return
     try:
@@ -76,7 +76,7 @@ class AnalyticsRestView(LocalAdminRequired, View):
         keys = list(statistics.order_by("key").values_list("key", flat=True).distinct())
         if key := request.GET.get("key", ""):
             statistics = statistics.filter(key=key)
-        end = now().date()
+        end = localdate()
         dates = [end - timedelta(days=offset) for offset in reversed(range(days))]
         totals = dict(
             statistics.filter(date__range=(dates[0], end))
