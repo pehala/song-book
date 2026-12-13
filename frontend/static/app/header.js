@@ -1,9 +1,27 @@
 // The header, the notices and the QR dialog, shared by the reader and by the pages the server renders
 import {html, useCallback, useEffect, useMemo, useRef, useState} from "./vendor/preact-htm.module.js";
-import {LANGUAGES, translator} from "./i18n.js";
+import {LANGUAGES, formatAgo, translator} from "./i18n.js";
 import {useOptions} from "./options.js";
 import QrCode from "./vendor/qr.mjs";
 import {csrfToken, deleteSongs, fetchMe} from "./store.js";
+
+// How often the age of the last sync is redrawn, in ms
+export const SYNC_REFRESH = 30000;
+
+// The current time in ms, renewed every `interval` ms
+export function useNow(interval) {
+    const [now, setNow] = useState(Date.now());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), interval);
+        return () => clearInterval(timer);
+    }, [interval]);
+    return now;
+}
+
+function SyncedAgo({at, lang, _}) {
+    const now = useNow(SYNC_REFRESH);
+    return html`<small class="sb-note">${_("Last synced {time}").replace("{time}", formatAgo(at, now, lang, _))}</small>`;
+}
 
 export function Icon({name}) {
     return html`<svg class="sb-i" aria-hidden="true"><use href=${"#i-" + name} /></svg>`;
@@ -201,7 +219,7 @@ export function useSiteHeader({boot, initialMe = null, server = false}) {
     };
 }
 
-function Header({site, navigate, onReload}) {
+function Header({site, navigate, onReload, syncedAt}) {
     const {boot, _, me, options, server, showQr, logout, install} = site;
     const urls = boot.urls;
     const [menuOpen, setMenuOpen] = useState(false);
@@ -262,7 +280,7 @@ function Header({site, navigate, onReload}) {
                             ${_("Prevent sleep")}
                             <input type="checkbox" checked=${options.preventSleep} disabled=${!("wakeLock" in navigator)} onChange=${event => options.setPreventSleep(event.target.checked)} />
                         </label>
-                        ${onReload && html`<button class="sb-btn" onClick=${onReload}>${_("Reload songs")}</button>`}
+                        ${onReload && html`<button class="sb-btn" onClick=${onReload}>${_("Reload songs")}</button>${syncedAt && html`<${SyncedAgo} at=${syncedAt} lang=${options.lang} _=${_} />`}`}
                         ${install && html`<button class="sb-btn" onClick=${install}>${_("Install app")}</button>`}`}
                     <div class="sb-sep"></div>
                     <div class="sb-meta"><span>${_("Version")}</span><span>${boot.version}</span></div>
@@ -313,6 +331,6 @@ function QrDialog({site}) {
         </dialog>`;
 }
 
-export function SiteHeader({site, navigate, onReload}) {
-    return html`<${Header} site=${site} navigate=${navigate} onReload=${onReload} /><${Toasts} site=${site} /><${QrDialog} site=${site} />`;
+export function SiteHeader({site, navigate, onReload, syncedAt}) {
+    return html`<${Header} site=${site} navigate=${navigate} onReload=${onReload} syncedAt=${syncedAt} /><${Toasts} site=${site} /><${QrDialog} site=${site} />`;
 }

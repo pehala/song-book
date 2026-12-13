@@ -929,6 +929,52 @@ def test_songs_are_kept_for_offline_use(page, context, library):
     expect(songs(page)).to_have_count(2)
 
 
+def test_last_sync_is_in_the_options_and_nothing_is_flagged_while_the_server_answers(page, library):
+    """The options menu says when the songs were last synced; the list carries no warning."""
+    page.goto("/categories/cs")
+    expect(songs(page)).to_have_count(3)
+
+    expect(page.locator(".sync-warning")).to_have_count(0)
+    open_menu(page, "Options")
+    expect(page.locator(".sb-note")).to_have_text("Last synced just now")
+
+
+def test_unreachable_server_is_flagged_with_the_last_sync(page, context, library):
+    """Offline, the stored songs are shown with a warning and the time of the last sync."""
+    page.goto("/categories/cs")
+    expect(songs(page)).to_have_count(3)
+    page.evaluate("navigator.serviceWorker.ready")
+    page.wait_for_function("caches.open('songs').then(cache => cache.keys()).then(keys => keys.length > 0)")
+    page.evaluate("localStorage.setItem('synced_at', String(Date.now() - 3 * 3600 * 1000))")
+
+    context.set_offline(True)
+    page.reload()
+
+    expect(songs(page)).to_have_count(3)
+    expect(page.locator(".sync-warning p")).to_have_text("The server could not be reached. Last synced 3 hours ago")
+    open_menu(page, "Options")
+    expect(page.locator(".sb-note")).to_have_text("Last synced 3 hours ago")
+
+
+def test_unreachable_warning_can_be_dismissed(page, context, library):
+    """The warning goes away on request and comes back with the next failed sync."""
+    page.goto("/categories/cs")
+    expect(songs(page)).to_have_count(3)
+    page.evaluate("navigator.serviceWorker.ready")
+    page.wait_for_function("caches.open('songs').then(cache => cache.keys()).then(keys => keys.length > 0)")
+    context.set_offline(True)
+    page.reload()
+    warning = page.locator(".sync-warning")
+    expect(warning).to_be_visible()
+
+    warning.get_by_role("button", name="Close").click()
+
+    expect(warning).to_have_count(0)
+    expect(songs(page)).to_have_count(3)
+    page.reload()
+    expect(warning).to_be_visible()
+
+
 def test_admin_sees_edit_links_and_can_log_out(page, context, library, staff_user, sign_in):
     """Tenant administrators get edit and delete links; logging out forgets them and the stored songs."""
     sign_in(staff_user)

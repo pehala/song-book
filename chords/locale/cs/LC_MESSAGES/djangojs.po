@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: chords\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-10-25 13:20-0500\n"
+"POT-Creation-Date: 2026-12-13 03:55-0600\n"
 "PO-Revision-Date: 2026-10-25 12:00+0000\n"
 "Last-Translator: pehala <halapetr@selfnet.cz>\n"
 "Language-Team: Czech\n"
@@ -102,6 +102,18 @@ msgstr "Nahoru"
 
 msgid "Scroll down"
 msgstr "Posunout dolů"
+
+msgid "The server could not be reached. {synced}"
+msgstr "Server není dostupný. {synced}"
+
+msgid "Last synced {time}"
+msgstr "Naposledy synchronizováno {time}"
+
+msgid "The server could not be reached"
+msgstr "Server není dostupný"
+
+msgid "Close"
+msgstr "Zavřít"
 
 #, javascript-format
 msgid "%s s left"
@@ -213,8 +225,8 @@ msgstr "Přihlásit se"
 msgid "QR code"
 msgstr "QR kód"
 
-msgid "Close"
-msgstr "Zavřít"
+msgid "just now"
+msgstr "právě teď"
 
 msgid "Waiting for start"
 msgstr "Čeká na zpracování"

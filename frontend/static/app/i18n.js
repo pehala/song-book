@@ -41,3 +41,17 @@ export function translator(language, catalogues) {
     const catalogue = catalogues?.[language] ?? {};
     return msgid => catalogue[msgid] ?? msgid;
 }
+
+// How long ago a moment was, in the given language and the largest whole unit
+export function formatAgo(at, now, lang, _) {
+    const minutes = Math.max(0, Math.floor((now - at) / 60000));
+    if (minutes < 1) {
+        return _("just now");
+    }
+    const ago = new Intl.RelativeTimeFormat(lang, {numeric: "auto"});
+    if (minutes < 60) {
+        return ago.format(-minutes, "minute");
+    }
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? ago.format(-hours, "hour") : ago.format(-Math.floor(hours / 24), "day");
+}

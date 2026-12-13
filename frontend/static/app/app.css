@@ -43,6 +43,30 @@ main {
     padding: 0 1rem 70px;
 }
 
+.sync-warning {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    padding-top: .5rem;
+    font-size: .875rem;
+    color: var(--hi);
+}
+
+.sync-warning p {
+    margin: 0;
+}
+
+.sync-warning .sb-btn {
+    flex: none;
+    min-width: var(--tap);
+    min-height: var(--tap);
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 1.5rem;
+}
+
 .search {
     position: sticky;
     top: 0;

@@ -88,13 +88,41 @@ function fetchSongs(url, stored) {
     return fetch(`${url}?since=${since}`, {headers: {"If-None-Match": etag}});
 }
 
+const SYNCED_KEY = "synced_at";
+
+// When the server last answered a request for the songs, in ms, or null when it never did on this device
+export function lastSync() {
+    try {
+        return Number(localStorage.getItem(SYNCED_KEY)) || null;
+    } catch {
+        return null;
+    }
+}
+
+function markSynced() {
+    try {
+        localStorage.setItem(SYNCED_KEY, String(Date.now()));
+    } catch {
+        // the time is shown until the page is closed
+    }
+}
+
 // Calls onSongs with the stored list straight away, then with the fresh one if it differs.
 // An unchanged list costs a 304, a changed one only the songs that changed; a delta that does not
 // fit the stored list falls back to the whole list.
 // onProgress receives {loaded, total} while a body downloads, with retry set while the whole list is fetched
 // again because a delta did not fit.
-// Resolves when the network answered or failed with a stored copy to fall back on, rejects otherwise.
+// Resolves with true when the server answered, with false when it could not be reached and a stored copy is
+// shown instead, and rejects otherwise.
 export async function loadSongs(url, onSongs, onProgress) {
+    const reached = await syncSongs(url, onSongs, onProgress);
+    if (reached) {
+        markSynced();
+    }
+    return reached;
+}
+
+async function syncSongs(url, onSongs, onProgress) {
     const cache = await open();
     let stored = null;
     let list = null;
@@ -113,12 +141,12 @@ export async function loadSongs(url, onSongs, onProgress) {
         response = await fetchSongs(url, stored);
     } catch (error) {
         if (stored) {
-            return;
+            return false;
         }
         throw error;
     }
     if (response.status === 304) {
-        return;
+        return true;
     }
     if (!response.ok) {
         throw new Error(`${response.status}`);
@@ -128,7 +156,7 @@ export async function loadSongs(url, onSongs, onProgress) {
     if (Array.isArray(body)) {
         onSongs(body);
         await store(cache, url, keptCopy(text, response));
-        return;
+        return true;
     }
     const merged = list && mergeDelta(list, body);
     if (merged) {
@@ -140,7 +168,7 @@ export async function loadSongs(url, onSongs, onProgress) {
                 "Date": new Date(body.now * 1000).toUTCString(),
             },
         }));
-        return;
+        return true;
     }
     const retry = step => onProgress?.({...step, retry: true});
     retry({loaded: 0, total: 0});
@@ -151,6 +179,7 @@ export async function loadSongs(url, onSongs, onProgress) {
     const wholeText = await readText(whole, retry);
     onSongs(JSON.parse(wholeText));
     await store(cache, url, keptCopy(wholeText, whole));
+    return true;
 }
 
 // Downloads the whole list again, past every cache, and replaces the stored copy
@@ -162,6 +191,7 @@ export async function reloadSongs(url, onSongs, onProgress) {
     const text = await readText(response, onProgress);
     onSongs(JSON.parse(text));
     await store(await open(), url, keptCopy(text, response));
+    markSynced();
 }
 
 async function store(cache, url, response) {
@@ -174,6 +204,11 @@ async function store(cache, url, response) {
 
 // The stored list may hold archived songs, which must not outlive the session on a shared device
 export async function deleteSongs(url) {
+    try {
+        localStorage.removeItem(SYNCED_KEY);
+    } catch {
+        // nothing stored
+    }
     try {
         await (await open())?.delete(url, {ignoreVary: true});
     } catch {
