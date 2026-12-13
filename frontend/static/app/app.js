@@ -1,8 +1,8 @@
 import {html, render, useCallback, useEffect, useMemo, useRef, useState} from "./vendor/preact-htm.module.js";
-import {SiteHeader, Icon, Link, closeDropdowns, useSiteHeader} from "./header.js";
+import {SiteHeader, Icon, Link, SYNC_REFRESH, closeDropdowns, useNow, useSiteHeader} from "./header.js";
 import {SongList, filterRows, indexSongs, routeRows} from "./songs.js";
-import {detectLanguage, translator} from "./i18n.js";
-import {inlinedJson, loadSongs, reloadSongs, remainingSeconds} from "./store.js";
+import {detectLanguage, formatAgo, translator} from "./i18n.js";
+import {inlinedJson, lastSync, loadSongs, reloadSongs, remainingSeconds} from "./store.js";
 
 const boot = inlinedJson("boot");
 if (!boot) {
@@ -105,6 +105,8 @@ function App() {
     const [songs, setSongs] = useState(null);
     const [failed, setFailed] = useState(false);
     const [progress, setProgress] = useState(null);
+    // when the server last answered, and whether this visit's request reached it (null until it is known)
+    const [sync, setSync] = useState(() => ({at: lastSync(), reached: null}));
     const [query, setQuery] = useState("");
     const [openId, setOpenId] = useState(null);
     const [scrolled, setScrolled] = useState(false);
@@ -124,8 +126,13 @@ function App() {
 
     const load = useCallback(() => {
         setFailed(false);
+        setSync(current => ({...current, reached: null}));
         loadSongs(urls.songs, setSongs, setProgress)
-            .catch(() => setFailed(true))
+            .then(reached => setSync({at: lastSync(), reached}))
+            .catch(() => {
+                setFailed(true);
+                setSync(current => ({...current, reached: false}));
+            })
             .finally(() => setProgress(null));
     }, []);
 
@@ -138,8 +145,14 @@ function App() {
         }
         reloading.current = true;
         reloadSongs(urls.songs, setSongs, setProgress)
-            .then(() => toast(_("The songs were reloaded")))
-            .catch(() => toast(_("The songs could not be loaded"), null, "error"))
+            .then(() => {
+                setSync({at: lastSync(), reached: true});
+                toast(_("The songs were reloaded"));
+            })
+            .catch(() => {
+                setSync(current => ({...current, reached: false}));
+                toast(_("The songs could not be loaded"), null, "error");
+            })
             .finally(() => {
                 reloading.current = false;
                 setProgress(null);
@@ -310,6 +323,7 @@ function App() {
             : html`<${Progress} progress=${progress} label=${_("Loading songs…")} retryLabel=${_("Fetching the whole list…")} centered _=${_} />`;
     } else {
         content = html`
+            ${sync.reached === false && html`<${Unreachable} at=${sync.at} lang=${site.options.lang} _=${_} />`}
             <div class="search">
                 <div class="input-group">
                     <label class="addon" for="search"><${Icon} name="search" /><span class="sr-only">${_("Search")}</span></label>
@@ -323,11 +337,29 @@ function App() {
 
     return html`
         <div class="top-strip" ref=${top} aria-hidden="true"></div>
-        <${SiteHeader} site=${site} navigate=${navigate} onReload=${reload} />
+        <${SiteHeader} site=${site} navigate=${navigate} onReload=${reload} syncedAt=${sync.at} />
         ${songs !== null && progress && html`<${Progress} progress=${progress} label=${_("Updating songs…")} retryLabel=${_("Fetching the whole list…")} />`}
         <main class=${canScrollDown ? "can-scroll-down" : ""}>${content}</main>
         ${scrolled && html`<button class="sb-btn sb-primary fab to-top" title=${_("Back to top")} aria-label=${_("Back to top")} onClick=${() => scrollTo({top: 0, behavior: scrollBehavior()})}><${Icon} name="up" /></button>`}
         ${canScrollDown && html`<button class="sb-btn sb-primary fab to-bottom" title=${_("Scroll down")} aria-label=${_("Scroll down")} onClick=${scrollDown}><${Icon} name="down" /></button>`}`;
+}
+
+// The warning shown while the server could not be reached and the stored songs are drawn instead; it stays hidden
+// once dismissed, until it is mounted again by the next failure
+function Unreachable({at, lang, _}) {
+    const now = useNow(SYNC_REFRESH);
+    const [dismissed, setDismissed] = useState(false);
+    if (dismissed) {
+        return null;
+    }
+    const text = at
+        ? _("The server could not be reached. {synced}").replace("{synced}", _("Last synced {time}").replace("{time}", formatAgo(at, now, lang, _)))
+        : _("The server could not be reached");
+    return html`
+        <div class="sync-warning" role="status" title=${at ? new Date(at).toLocaleString(lang) : undefined}>
+            <p>${text}</p>
+            <button class="sb-btn" aria-label=${_("Close")} onClick=${() => setDismissed(true)}>×</button>
+        </div>`;
 }
 
 function formatSize(bytes) {

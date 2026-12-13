@@ -75,6 +75,12 @@ all of it, so keep colours in the `--*` variables of `header.css`.
 - The client keeps UI options in `localStorage` (`theme`, `lang`, `columns`, `hide_chords`, `prevent_sleep`; `theme`
   keeps the key the Bootstrap pages use) and fetches songs through `store.js` (Cache API entry `songs`: draw the stored
   list, revalidate, replace it when the ETag changed; deleted on logout).
+- `localStorage.synced_at` is when the server last answered a request for the songs (a 304 counts). The Options menu
+  shows "Last synced …" under "Reload songs" from it; when the request failed or the server answered with an error
+  while a stored list is shown, a warning line above the search box says the server could not be reached; its × hides
+  it until the next failed load. The list
+  carries nothing while the server answers. `loadSongs` resolves with whether the server was reached; logging out
+  clears the time with the stored list.
 - Statistics are counted by the server: each `/api/songs` request, which the reader makes once per open, adds a hit
   under the key `all`.
 
