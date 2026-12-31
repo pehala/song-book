@@ -261,6 +261,12 @@ msgstr "Chyba"
 msgid "The progress could not be loaded"
 msgstr "Postup se nepodařilo načíst"
 
+msgid "Updating layout on page {page}"
+msgstr "Aktualizace sazby stránky {page}"
+
+msgid "Laying out page {page}"
+msgstr "Sazba stránky {page}"
+
 msgid "File name"
 msgstr "Název souboru"
 

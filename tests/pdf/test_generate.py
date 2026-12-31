@@ -1,11 +1,14 @@
 """Tests for PDF generation and scheduling."""
 
 import logging
+from unittest.mock import Mock
 
 import pytest
 from django.conf import settings
 from django.core.cache import cache
+from django.urls import reverse
 from django.utils.timezone import now
+from weasyprint.logger import PROGRESS_LOGGER
 
 from backend.utils import regenerate_pdf
 from pdf.generate import (
@@ -16,6 +19,7 @@ from pdf.generate import (
     generate_pdf_file,
     generate_pdf_job,
     get_base_url,
+    layout_progress,
 )
 from pdf.models import Status
 from pdf.models.request import PDFFile
@@ -184,18 +188,85 @@ def test_progress_filter_stores_the_step(make_pdf_file):
     assert file.progress == 4
 
 
-def test_progress_filter_skips_repeated_steps(make_pdf_file):
+def test_progress_filter_skips_repeated_steps(make_pdf_file, django_assert_num_queries):
     """The same step is not written to the database twice."""
     file = make_pdf_file()
     log_filter = ProgressFilter(file)
     log_filter.filter(record("Step 2 - Fetching and parsing CSS"))
 
-    file.progress = 99
-    log_filter.file.progress = "2"
-    log_filter.filter(record("Step 2 - Fetching and parsing CSS"))
+    with django_assert_num_queries(0):
+        log_filter.filter(record("Step 2 - Fetching and parsing CSS"))
 
     file.refresh_from_db()
     assert file.progress == 2
+
+
+def test_layout_page_follows_the_render(anon_client, make_pdf_file, monkeypatch, django_assert_num_queries):
+    """The current page is sampled per file without a database write for each page."""
+    file = make_pdf_file(status=Status.IN_PROGRESS)
+    other = make_pdf_file(status=Status.IN_PROGRESS, progress=5)
+    url = reverse("pdf:files:info", kwargs={"pk": file.pk})
+    clock = Mock(return_value=0)
+    monkeypatch.setattr("pdf.generate.monotonic", clock)
+
+    with ProgressFilter(file):
+        PROGRESS_LOGGER.info("Step 5 - Creating layout - Page %d", 1)
+        assert anon_client.get(url).json()["layout"] == {"page": 1, "repaginating": False}
+        assert layout_progress(other.tenant, other) is None
+        with django_assert_num_queries(0):
+            PROGRESS_LOGGER.info("Step 5 - Creating layout - Page 2")
+            assert layout_progress(file.tenant, file)["page"] == 1
+            clock.return_value = 1
+            PROGRESS_LOGGER.info("Step 5 - Creating layout - Page 20 (up-to-date)")
+        data = anon_client.get(url).json()
+        assert data["layout"] == {"page": 20, "repaginating": False}
+        assert data["progress"] == 5
+        PROGRESS_LOGGER.info("Step 5 - Creating layout - Page 1")
+        clock.return_value = 2
+        PROGRESS_LOGGER.info("Step 5 - Creating layout - Page 2")
+        assert anon_client.get(url).json()["layout"] == {"page": 2, "repaginating": True}
+        PROGRESS_LOGGER.info("Step 6 - Creating PDF")
+        assert anon_client.get(url).json()["layout"] is None
+
+
+def test_progress_ignores_unrelated_messages_and_other_threads(pdf_file):
+    """Only the rendering thread's own progress changes the file."""
+    other = record("Step 5 - Creating layout - Page 2")
+    other.thread = -1
+    progress = ProgressFilter(pdf_file)
+    assert progress.filter(other)
+    assert progress.filter(record("Unknown message"))
+    assert pdf_file.progress == 0
+
+
+def test_progress_falls_back_to_steps_without_a_cache(pdf_file, printable, monkeypatch, mock_weasyprint):
+    """A missing shared cache cannot prevent layout or reporting its step."""
+    unavailable = Mock()
+    unavailable.set.side_effect = unavailable.get.side_effect = unavailable.delete.side_effect = ConnectionError()
+    monkeypatch.setattr("pdf.generate.cache", unavailable)
+    write_pdf = mock_weasyprint.return_value.write_pdf.side_effect
+
+    def render(*args, **kwargs):
+        PROGRESS_LOGGER.info("Step 5 - Creating layout - Page 2")
+        assert pdf_file.progress == 5
+        assert layout_progress(pdf_file.tenant, pdf_file) is None
+        write_pdf(*args, **kwargs)
+
+    mock_weasyprint.return_value.write_pdf.side_effect = render
+    success, _ = generate_pdf(pdf_file, printable)
+    assert success
+    assert pdf_file.status == Status.DONE
+
+
+def test_failed_render_stops_tracking_pages(printable, pdf_file, mock_weasyprint):
+    """A failing renderer leaves no logger filter attached to the failed file."""
+    filters = PROGRESS_LOGGER.filters.copy()
+    mock_weasyprint.return_value.write_pdf.side_effect = RuntimeError("rendering failed")
+
+    success, _ = generate_pdf(pdf_file, printable)
+
+    assert not success
+    assert PROGRESS_LOGGER.filters == filters
 
 
 def test_generating_now_runs_a_scheduled_file(category, mock_weasyprint):
