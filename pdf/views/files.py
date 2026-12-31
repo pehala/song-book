@@ -14,7 +14,7 @@ from django.views.generic.detail import SingleObjectMixin
 from backend.generic import UniversalDeleteView, UniversalUpdateView
 from backend.mixins import LocalAdminRequired, TenantObjectsMixin
 from pdf.forms import PDFFileEditForm
-from pdf.generate import generate_file_now
+from pdf.generate import generate_file_now, layout_progress
 from pdf.models import Status
 from pdf.models.request import AllSongsTemplate, ManualPDFTemplate, PDFFile
 from tenants.utils import tenant_cache_key
@@ -102,6 +102,7 @@ class RenderInfoView(TenantObjectsMixin, SingleObjectMixin, View):
                 "ready": ready,
                 "failed": pdf_file.status == Status.FAILED,
                 "progress": pdf_file.progress,
+                "layout": layout_progress(request.tenant, pdf_file),
                 "link": pdf_file.file.url if ready else None,
                 "scheduled_at": pdf_file.scheduled_at,
             }

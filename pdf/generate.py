@@ -7,7 +7,8 @@ import re
 import tempfile
 from datetime import timedelta
 from math import ceil
-from time import time
+from threading import get_ident
+from time import monotonic, time
 
 import weasyprint
 from django.conf import settings
@@ -19,6 +20,7 @@ from django.utils import translation
 from django.utils.timezone import now
 from django_weasyprint.utils import DjangoURLFetcher
 from huey.contrib.djhuey import task
+from redis.exceptions import RedisError
 from weasyprint.logger import PROGRESS_LOGGER
 
 from category.models import Category
@@ -33,6 +35,7 @@ AllowedTemplates = Category | ManualPDFTemplate | AllSongsTemplate
 
 # Number of columns of the table of contents; the `columns` of `.contents-list` in pdf.css must match
 CONTENTS_COLUMNS = 3
+CACHE_ERRORS = (OSError, RedisError)
 
 
 def update_status(file: PDFFile, status: Status):
@@ -79,21 +82,21 @@ def generate_pdf(pdf_file: PDFFile, template: AllowedTemplates):
                         "link_url": template.link_url,
                     },
                 )
-                PROGRESS_LOGGER.setLevel(logging.INFO)
-                log_filter = ProgressFilter(pdf_file)
-                PROGRESS_LOGGER.addFilter(log_filter)
-                weasyprint.HTML(
-                    string=string,
-                    url_fetcher=DjangoURLFetcher(),
-                    base_url=get_base_url(),
-                ).write_pdf(tmp_file, optimize_images=True)
-                PROGRESS_LOGGER.removeFilter(log_filter)
+                with ProgressFilter(pdf_file):
+                    weasyprint.HTML(
+                        string=string,
+                        url_fetcher=DjangoURLFetcher(),
+                        base_url=get_base_url(),
+                    ).write_pdf(tmp_file, optimize_images=True)
             pdf_file.file.save(rel_path, File(tmp_file, name=rel_path))
             pdf_file.time_elapsed = ceil(timer.duration)
             pdf_file.update_date = now()
 
             update_status(pdf_file, Status.DONE)
-            cache.delete(tenant_cache_key(pdf_file.tenant, settings.PDF_CACHE_KEY))
+            try:
+                cache.delete(tenant_cache_key(pdf_file.tenant, settings.PDF_CACHE_KEY))
+            except CACHE_ERRORS:
+                logger.warning("Could not invalidate the PDF menu for file %s", pdf_file.pk)
             logger.info("Done in %i seconds", pdf_file.time_elapsed)
             return True, timer.duration
     except Exception as exception:  # noqa: BLE001
@@ -153,22 +156,73 @@ def generate_file_now(file: PDFFile):
     return True
 
 
-class ProgressFilter(logging.Filter):
-    """Filters Weasyprint progress messages, highly dependent on implementation!"""
+def layout_page_key(tenant, file_id):
+    """Returns the key for the current page of one render."""
+    return tenant_cache_key(tenant, f"pdf-layout-page-{file_id}")
 
-    STEP_NUMBER = re.compile(r"(?<=Step\s)\d")
+
+def layout_progress(tenant, file):
+    """Returns the latest layout sample if the worker and the web server share a live cache."""
+    if file.status == Status.IN_PROGRESS and file.progress == 5:
+        try:
+            return cache.get(layout_page_key(tenant, file.pk))
+        except CACHE_ERRORS:
+            return None
+    return None
+
+
+class ProgressFilter(logging.Filter):
+    """Tracks WeasyPrint steps and samples layout pages at the browser's polling interval."""
+
+    STEP = re.compile(r"Step ([1-7])\b")
+    PAGE = re.compile(r"Step 5 - Creating layout - Page ([1-9]\d*)\b")
 
     def __init__(self, file):
         super().__init__()
         self.file = file
+        self.thread = get_ident()
+        self.next_update = 0
+        self.previous_page = 0
+        self.repaginating = False
+
+    def __enter__(self):
+        PROGRESS_LOGGER.setLevel(logging.INFO)
+        PROGRESS_LOGGER.addFilter(self)
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        PROGRESS_LOGGER.removeFilter(self)
 
     def filter(self, record):
-        """Stores the step WeasyPrint reports as the progress of the file."""
-        step = self.STEP_NUMBER.search(record.getMessage()).group(0)
-        if self.file.progress != step:
-            self.file.progress = step
-            self.file.save()
+        """Persists step changes and keeps the transient page number out of the database."""
+        if record.thread != self.thread:
+            return True
+        message = record.getMessage()
+        if not (step := self.STEP.match(message)):
+            return True
+        number = int(step[1])
+        if self.file.progress != number:
+            self.file.progress = number
+            self.file.save(update_fields=["progress"])
+        if number == 5 and (page := self.PAGE.match(message)):
+            self.report_page(int(page[1]))
         return True
+
+    def report_page(self, page):
+        """Samples the page currently being laid out, which may go backwards on repagination."""
+        if page < self.previous_page:
+            self.repaginating = True
+        self.previous_page = page
+        current = monotonic()
+        if current < self.next_update:
+            return
+        self.next_update = current + 1
+        sample = {"page": page, "repaginating": self.repaginating}
+        try:
+            cache.set(layout_page_key(self.file.tenant, self.file.pk), sample, timeout=30)
+        except CACHE_ERRORS:
+            logger.warning("Could not report layout pages for file %s", self.file.pk)
+            self.next_update = float("inf")
 
 
 class Timer:

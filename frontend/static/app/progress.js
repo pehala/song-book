@@ -58,6 +58,9 @@ function Progress({boot, data, _}) {
         bar = "progress-bar bg-danger";
     } else if (lost) {
         status = _("The progress could not be loaded");
+    } else if (step === 5 && info.layout?.page) {
+        const message = info.layout.repaginating ? _("Updating layout on page {page}") : _("Laying out page {page}");
+        status = message.replace("{page}", info.layout.page);
     }
     return html`
         <div class="table-responsive">

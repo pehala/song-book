@@ -51,6 +51,33 @@ def test_progress_reports_a_failed_render(page, library, pdf_file, render_info):
     expect(page.get_by_role("link", name="Back to all files")).to_be_visible()
 
 
+@pytest.mark.usefixtures("library")
+@pytest.mark.parametrize(
+    "messages",
+    [
+        ("en", "Generating layout", "Laying out page 20", "Updating layout on page 2", "Creating PDF"),
+        ("cs", "Generování rozložení", "Sazba stránky 20", "Aktualizace sazby stránky 2", "Vytváření PDF"),
+    ],
+)
+def test_progress_shows_the_current_page_during_layout(page, live_server, pdf_file, render_info, messages):
+    """The page changes while the progress bar stays on the fifth of seven steps."""
+    language, layout, first_pass, second_pass, creating = messages
+    page.context.add_cookies([{"name": "django_language", "value": language, "url": live_server.url}])
+    state = info(progress=5)
+    render_info.append(state)
+
+    page.goto(reverse("pdf:files:wait", kwargs={"pk": pdf_file.pk}))
+
+    expect(page.get_by_role("status").filter(has_text=layout)).to_be_visible()
+    state["layout"] = {"page": 20, "repaginating": False}
+    expect(page.get_by_role("status").filter(has_text=first_pass)).to_be_visible()
+    expect(page.get_by_role("progressbar")).to_have_text("5/7")
+    state["layout"] = {"page": 2, "repaginating": True}
+    expect(page.get_by_role("status").filter(has_text=second_pass)).to_be_visible()
+    state.update(info(progress=6))
+    expect(page.get_by_role("status").filter(has_text=creating)).to_be_visible()
+
+
 def test_progress_is_polled_from_the_server(page, library, pdf_file):
     """Without stubs the page shows what the server reports about a queued file."""
     page.goto(reverse("pdf:files:wait", kwargs={"pk": pdf_file.pk}))
